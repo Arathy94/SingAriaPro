@@ -760,6 +760,25 @@ body {
         return data;
     }
 
+    function setLoadingMsg(msg) {
+        var p = el.dropZone.querySelector('.drop-loading p');
+        if (p) p.textContent = msg;
+    }
+
+    function decodeAudioCompat(ctx, buffer) {
+        return new Promise(function (resolve, reject) {
+            try {
+                var result = ctx.decodeAudioData(buffer,
+                    function (decoded) { resolve(decoded); },
+                    function (err) { reject(err || new Error('Decode failed')); }
+                );
+                if (result && typeof result.then === 'function') {
+                    result.then(resolve, reject);
+                }
+            } catch (e) { reject(e); }
+        });
+    }
+
     async function loadAudio(file, opts) {
         var fromDB = opts && opts.fromDB;
         var fileName = file.name || 'saved-song';
@@ -771,17 +790,32 @@ body {
         if (state.pitchShift) { state.pitchShift.dispose(); state.pitchShift = null; }
         if (state.objectUrl) { URL.revokeObjectURL(state.objectUrl); state.objectUrl = null; }
 
+        setLoadingMsg('Starting audio engine...');
         if (Tone.context.state !== 'running') {
             await Promise.race([
                 Tone.start(),
                 new Promise(function (_, rej) { setTimeout(function () { rej(new Error('Audio context timeout')); }, 5000); })
             ]);
         }
-        var ab = await file.arrayBuffer();
+
+        setLoadingMsg('Reading file...');
+        var ab;
+        if (file.arrayBuffer) {
+            ab = await file.arrayBuffer();
+        } else {
+            ab = await new Promise(function (resolve, reject) {
+                var reader = new FileReader();
+                reader.onload = function () { resolve(reader.result); };
+                reader.onerror = function () { reject(reader.error); };
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        setLoadingMsg('Decoding audio...');
         var tempCtx = new (window.AudioContext || window.webkitAudioContext)();
         var decoded;
         try {
-            decoded = await tempCtx.decodeAudioData(ab.slice(0));
+            decoded = await decodeAudioCompat(tempCtx, ab.slice ? ab.slice(0) : ab);
         } finally {
             tempCtx.close();
         }
