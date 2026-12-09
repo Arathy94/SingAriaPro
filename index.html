@@ -771,12 +771,17 @@ body {
         if (state.pitchShift) { state.pitchShift.dispose(); state.pitchShift = null; }
         if (state.objectUrl) { URL.revokeObjectURL(state.objectUrl); state.objectUrl = null; }
 
-        await Tone.start();
+        if (Tone.context.state !== 'running') {
+            await Promise.race([
+                Tone.start(),
+                new Promise(function (_, rej) { setTimeout(function () { rej(new Error('Audio context timeout')); }, 5000); })
+            ]);
+        }
         var ab = await file.arrayBuffer();
         var tempCtx = new (window.AudioContext || window.webkitAudioContext)();
         var decoded;
         try {
-            decoded = await tempCtx.decodeAudioData(ab);
+            decoded = await tempCtx.decodeAudioData(ab.slice(0));
         } finally {
             tempCtx.close();
         }
@@ -1480,7 +1485,7 @@ body {
     // Controls
     document.addEventListener('dragover', function (e) { e.preventDefault(); });
     document.addEventListener('drop', function (e) { e.preventDefault(); });
-    el.dropZone.addEventListener('click', function () { el.fileInput.click(); });
+    el.dropZone.addEventListener('click', function () { Tone.start(); el.fileInput.click(); });
     el.dropZone.addEventListener('dragenter', function (e) { e.preventDefault(); e.stopPropagation(); el.dropZone.classList.add('dragover'); });
     el.dropZone.addEventListener('dragover', function (e) { e.preventDefault(); e.stopPropagation(); el.dropZone.classList.add('dragover'); });
     el.dropZone.addEventListener('dragleave', function (e) { e.stopPropagation(); el.dropZone.classList.remove('dragover'); });
