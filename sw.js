@@ -1,4 +1,4 @@
-var CACHE_NAME = 'singaria-v3';
+var CACHE_NAME = 'singaria-v4';
 var ASSETS = [
   './',
   './index.html',
@@ -32,6 +32,22 @@ self.addEventListener('activate', function (e) {
 });
 
 self.addEventListener('fetch', function (e) {
+  if (e.request.destination === 'document') {
+    e.respondWith(
+      fetch(e.request).then(function (resp) {
+        var clone = resp.clone();
+        caches.open(CACHE_NAME).then(function (cache) {
+          cache.put(e.request, clone);
+        });
+        return resp;
+      }).catch(function () {
+        return caches.match(e.request).then(function (cached) {
+          return cached || caches.match('./index.html');
+        });
+      })
+    );
+    return;
+  }
   e.respondWith(
     caches.match(e.request).then(function (cached) {
       if (cached) return cached;
