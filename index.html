@@ -1105,6 +1105,30 @@ body {
         state.pitchShift.pitch = speedComp + state.pitch;
     }
 
+    // Background audio keep-alive: silent WAV via <audio> keeps iOS audio session active
+    var silentAudio = (function () {
+        var audio = document.createElement('audio');
+        audio.loop = true;
+        audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+        return audio;
+    })();
+
+    function updateMediaSession(playing) {
+        if (!('mediaSession' in navigator)) return;
+        if (playing) {
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: state.fileName.replace(/\.[^.]+$/, '') || 'SingAria Pro',
+                artist: 'SingAria Pro'
+            });
+            navigator.mediaSession.playbackState = 'playing';
+        } else {
+            navigator.mediaSession.playbackState = 'paused';
+        }
+        navigator.mediaSession.setActionHandler('play', function () { if (!state.isPlaying) doPlay(); });
+        navigator.mediaSession.setActionHandler('pause', function () { if (state.isPlaying) doStop(); });
+        navigator.mediaSession.setActionHandler('stop', function () { if (state.isPlaying) doStop(); });
+    }
+
     async function doPlay() {
         await Tone.start();
         if (!state.player || state.isPlaying) return;
@@ -1126,6 +1150,9 @@ body {
         el.playBtn.classList.add('primary-fill');
         scheduleLoopEnd();
         startAnim();
+
+        try { silentAudio.play(); } catch (e) {}
+        updateMediaSession(true);
     }
 
     function doStop() {
@@ -1137,6 +1164,9 @@ body {
         el.playBtn.innerHTML = ICON_PLAY;
         el.playBtn.classList.add('primary-fill');
         drawOverlay();
+
+        silentAudio.pause();
+        updateMediaSession(false);
     }
 
     function seekTo(pos) {
@@ -1723,6 +1753,14 @@ body {
     window.addEventListener('resize', function () { if (!el.playerScreen.hidden) resizeCanvases(); });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
         if (!el.playerScreen.hidden) { drawWaveform(); drawOverlay(); updateSliderFill(el.speedSlider); updateSliderFill(el.pitchSlider); }
+    });
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && state.isPlaying) {
+            if (Tone.context.state === 'suspended') {
+                Tone.context.resume();
+            }
+        }
     });
 
     updateSliderFill(el.speedSlider);
