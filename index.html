@@ -394,13 +394,70 @@ body {
 
 /* Lyrics */
 .lyrics-section { padding: 16px 0; }
-.lyrics-section label {
-    display: block;
+.lyrics-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+.lyrics-header label {
     font-size: 13px;
     font-weight: 500;
     color: var(--text-dim);
-    margin-bottom: 8px;
 }
+.lyrics-header .btn-add-image {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-dim);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.lyrics-header .btn-add-image:hover { border-color: var(--primary); color: var(--text); }
+.lyrics-header .btn-add-image svg { width: 14px; height: 14px; }
+.lyrics-images {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.lyrics-images:empty { display: none; }
+.lyrics-img-wrap {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+}
+.lyrics-img-wrap img {
+    display: block;
+    width: 100%;
+    height: auto;
+    cursor: pointer;
+}
+.lyrics-img-wrap .btn-remove-img {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.6);
+    color: #fff;
+    font-size: 16px;
+    line-height: 26px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.7;
+    transition: opacity 0.15s;
+}
+.lyrics-img-wrap .btn-remove-img:hover { opacity: 1; }
 .lyrics-section textarea {
     width: 100%;
     min-height: 180px;
@@ -531,7 +588,15 @@ body {
         </div>
 
         <div class="lyrics-section">
-            <label for="lyrics-area">Lyrics</label>
+            <div class="lyrics-header">
+                <label for="lyrics-area">Lyrics</label>
+                <button class="btn-add-image" id="btn-add-image">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                    Add Image
+                </button>
+                <input type="file" id="lyrics-image-input" accept="image/*" hidden>
+            </div>
+            <div class="lyrics-images" id="lyrics-images"></div>
             <textarea id="lyrics-area" placeholder="Type or paste lyrics here. They are saved automatically per song."></textarea>
         </div>
 
@@ -564,7 +629,8 @@ body {
         loopTimer: null,
         zoom: 1,
         viewStart: 0,
-        viewEnd: 0
+        viewEnd: 0,
+        lyricsImageBlobs: []
     };
 
     var $ = function (id) { return document.getElementById(id); };
@@ -593,6 +659,9 @@ body {
         pitchVal: $('pitch-val'),
         pitchReset: $('pitch-reset'),
         lyrics: $('lyrics-area'),
+        lyricsImages: $('lyrics-images'),
+        btnAddImage: $('btn-add-image'),
+        lyricsImageInput: $('lyrics-image-input'),
         fileName: $('file-name'),
         changeBtn: $('change-btn'),
         errorToast: $('error-toast')
@@ -617,14 +686,19 @@ body {
     }
 
     var DB_NAME = 'SingAriaProDB';
-    var DB_VERSION = 1;
+    var DB_VERSION = 2;
     var STORE_NAME = 'audio';
+    var IMG_STORE = 'images';
     var AUDIO_KEY = 'currentSong';
 
     function openDB() {
         return new Promise(function (resolve, reject) {
             var req = indexedDB.open(DB_NAME, DB_VERSION);
-            req.onupgradeneeded = function () { req.result.createObjectStore(STORE_NAME); };
+            req.onupgradeneeded = function () {
+                var db = req.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+                if (!db.objectStoreNames.contains(IMG_STORE)) db.createObjectStore(IMG_STORE);
+            };
             req.onsuccess = function () { resolve(req.result); };
             req.onerror = function () { reject(req.error); };
         });
@@ -1268,6 +1342,84 @@ body {
             var saved = state.fileName ? localStorage.getItem('singaria_lyrics_' + state.fileName) : null;
             el.lyrics.value = saved || '';
         } catch (e) { el.lyrics.value = ''; }
+        loadLyricsImages();
+    }
+
+    function lyricsImgKey() {
+        return state.fileName ? 'lyrics_img_' + state.fileName : null;
+    }
+
+    function saveLyricsImages(blobs) {
+        var key = lyricsImgKey();
+        if (!key) return Promise.resolve();
+        return openDB().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                var tx = db.transaction(IMG_STORE, 'readwrite');
+                tx.objectStore(IMG_STORE).put(blobs, key);
+                tx.oncomplete = function () { db.close(); resolve(); };
+                tx.onerror = function () { db.close(); reject(tx.error); };
+            });
+        });
+    }
+
+    function getLyricsImages() {
+        var key = lyricsImgKey();
+        if (!key) return Promise.resolve([]);
+        return openDB().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                var tx = db.transaction(IMG_STORE, 'readonly');
+                var req = tx.objectStore(IMG_STORE).get(key);
+                req.onsuccess = function () { db.close(); resolve(req.result || []); };
+                req.onerror = function () { db.close(); reject(req.error); };
+            });
+        });
+    }
+
+    function renderLyricsImages(blobs) {
+        el.lyricsImages.innerHTML = '';
+        blobs.forEach(function (blob, i) {
+            var wrap = document.createElement('div');
+            wrap.className = 'lyrics-img-wrap';
+            var img = document.createElement('img');
+            var url = URL.createObjectURL(blob);
+            img.src = url;
+            img.alt = 'Lyrics image ' + (i + 1);
+            var btn = document.createElement('button');
+            btn.className = 'btn-remove-img';
+            btn.textContent = '×';
+            btn.addEventListener('click', function () {
+                URL.revokeObjectURL(url);
+                state.lyricsImageBlobs.splice(i, 1);
+                saveLyricsImages(state.lyricsImageBlobs).catch(function () {});
+                renderLyricsImages(state.lyricsImageBlobs);
+            });
+            wrap.appendChild(img);
+            wrap.appendChild(btn);
+            el.lyricsImages.appendChild(wrap);
+        });
+    }
+
+    function loadLyricsImages() {
+        getLyricsImages().then(function (blobs) {
+            state.lyricsImageBlobs = blobs || [];
+            renderLyricsImages(state.lyricsImageBlobs);
+        }).catch(function () {
+            state.lyricsImageBlobs = [];
+            renderLyricsImages([]);
+        });
+    }
+
+    function addLyricsImage(file) {
+        if (!file || !file.type.startsWith('image/')) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+            var blob = new Blob([reader.result], { type: file.type });
+            if (!state.lyricsImageBlobs) state.lyricsImageBlobs = [];
+            state.lyricsImageBlobs.push(blob);
+            saveLyricsImages(state.lyricsImageBlobs).catch(function () {});
+            renderLyricsImages(state.lyricsImageBlobs);
+        };
+        reader.readAsArrayBuffer(file);
     }
 
     function handleFile(file) {
@@ -1545,6 +1697,22 @@ body {
 
     el.changeBtn.addEventListener('click', showUpload);
     el.lyrics.addEventListener('input', saveLyrics);
+    el.btnAddImage.addEventListener('click', function () { el.lyricsImageInput.click(); });
+    el.lyricsImageInput.addEventListener('change', function () {
+        if (el.lyricsImageInput.files[0]) addLyricsImage(el.lyricsImageInput.files[0]);
+        el.lyricsImageInput.value = '';
+    });
+    el.lyrics.addEventListener('paste', function (e) {
+        var items = (e.clipboardData || {}).items;
+        if (!items) return;
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].type.indexOf('image') === 0) {
+                e.preventDefault();
+                addLyricsImage(items[i].getAsFile());
+                return;
+            }
+        }
+    });
 
     document.addEventListener('keydown', function (e) {
         if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
